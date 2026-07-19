@@ -1,0 +1,55 @@
+name: build image
+
+# Builds this branch (devlink-ory-kratos-deploy — kept in sync with upstream ory/kratos via merge,
+# never by patching Kratos source; see the branch's own notes) from source via
+# .docker/Dockerfile-build, and pushes to ghcr.io/devdotlink/ory-kratos.
+#
+# This workflow file lives ONLY on devlink-ory-kratos-deploy, never on master — master stays a
+# pure, unmodified mirror of ory/kratos so it can be fast-forwarded from upstream with zero
+# conflicts. To pick up new upstream fixes: fast-forward master from upstream/master, then merge
+# master into this branch (trivial — the only diff this branch ever carries from master is this
+# one file) and push, which triggers a fresh image build automatically.
+on:
+  push:
+    branches: [devlink-ory-kratos-deploy]
+  workflow_dispatch:
+
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        run: echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .docker/Dockerfile-build
+          push: true
+          # A pinned, immutable tag (master-<sha>) AND a moving `master` tag for convenience.
+          # Use the pinned one in compose for reproducibility; `master` re-pulls the newest build.
+          tags: |
+            ghcr.io/devdotlink/ory-kratos:master-${{ steps.meta.outputs.short }}
+            ghcr.io/devdotlink/ory-kratos:master
+          platforms: linux/amd64   # add linux/arm64 here if your sandbox host is arm
+          build-args: |
+            VERSION=master-${{ steps.meta.outputs.short }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ github.run_started_at }}
